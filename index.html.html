@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Our Little Garden</title>
+<meta name="claude:search" content="A romantic 3D flower garden gift. Tap Begin to grow roses, carnations, lilies and chrysanthemums, turn the garden, tap blooms, play soft music and read a love note.">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0}
+body{overflow:hidden;background:radial-gradient(circle at 50% 40%,#4b0c20,#16040b 60%,#050104);color:#ffe6ea;font:500 1.25rem "Cormorant Garamond",Georgia,serif;text-align:center;position:relative}
+canvas{display:block;touch-action:none}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;transition:opacity 1s,visibility 1s}
+.off{opacity:0;visibility:hidden}
+h1{font-size:clamp(2.4rem,9vw,4.5rem);font-style:italic;font-weight:500;margin:0}
+button{font:inherit;color:inherit;background:#54102499;border:1px solid #ff9db066;border-radius:40px;padding:9px 20px;cursor:pointer}
+button:disabled{opacity:.4}
+#begin{font-size:1.6rem;padding:14px 46px;box-shadow:0 0 40px #ff456faa;animation:glow 2.4s infinite alternate}
+@keyframes glow{to{box-shadow:0 0 70px #ff6f91}}
+#bar{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+#end{background:#12030acc}
+#end p{max-width:24em;margin:0;line-height:1.5}
+#end .lead{font-size:clamp(1.7rem,6vw,2.6rem);font-style:italic}
+#note{position:absolute;left:16px;right:16px;top:calc(24px + env(safe-area-inset-top,0px));font-style:italic;font-size:1.6rem;pointer-events:none;text-shadow:0 0 14px #ff5c85;opacity:0}
+</style>
+</head>
+<body>
+<div id="start" class="screen"><h1>Our Little Garden 🌹</h1><div>Something is waiting to grow.</div><button id="begin">BEGIN</button></div>
+<div id="note" aria-live="polite"></div>
+<div id="bar" class="off"><button id="more">Grow more</button><button id="reset">Reset</button></div>
+<div id="end" class="screen off"><p class="lead">Everyone gives flowers, but I programmed them for you. 🌷</p><button id="close">Explore our garden</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+const T = THREE, $ = id => document.getElementById(id), rnd = (a, b) => a + Math.random() * (b - a);
+
+/* ---------- Scene ---------- */
+const renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+document.body.prepend(renderer.domElement);
+const scene = new T.Scene(), camera = new T.PerspectiveCamera(42, 1, .1, 100);
+scene.fog = new T.FogExp2(0x16040b, .035);
+scene.add(new T.HemisphereLight(0xffe4ea, 0x2a0812, .75));
+const key = new T.DirectionalLight(0xfff0e6, .7); key.position.set(3, 7, 5); scene.add(key);
+const rim = new T.PointLight(0xff3d6e, 1.4, 20); rim.position.set(-4, 4, -3); scene.add(rim);
+
+const dot = document.createElement("canvas"); dot.width = dot.height = 64;
+const dc = dot.getContext("2d"), dg = dc.createRadialGradient(32, 32, 0, 32, 32, 32);
+dg.addColorStop(0, "#fff"); dg.addColorStop(.3, "#fff8"); dg.addColorStop(1, "#fff0"); dc.fillStyle = dg; dc.fillRect(0, 0, 64, 64);
+const glowMap = new T.CanvasTexture(dot);
+const glowMat = (color, opacity) => new T.SpriteMaterial({map: glowMap, color, opacity, transparent: true, depthWrite: false, blending: T.AdditiveBlending});
+
+const ground = new T.Mesh(new T.CircleGeometry(4.5, 48), new T.MeshStandardMaterial({color: 0x220a10, roughness: 1}));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+
+const points = new Float32Array(900).map((_, i) => i % 3 === 1 ? rnd(0, 8) : rnd(-7, 7));
+const dustGeo = new T.BufferGeometry(); dustGeo.setAttribute("position", new T.BufferAttribute(points, 3));
+const dust = new T.Points(dustGeo, new T.PointsMaterial({map: glowMap, color: 0xff9db8, size: .11, transparent: true, depthWrite: false, blending: T.AdditiveBlending}));
+scene.add(dust);
+
+/* ---------- Flower parts ---------- */
+const petalMat = new T.MeshStandardMaterial({vertexColors: true, side: T.DoubleSide, roughness: .55, emissive: 0x2a060e});
+const green = new T.MeshStandardMaterial({color: 0x4f8250, roughness: .75, side: T.DoubleSide});
+const gold = new T.MeshStandardMaterial({color: 0xffc766, emissive: 0x553300});
+
+function petalGeo({len, wid, cup = 0, curl = 0, ruffle = 0, point = 0, base, tip}) {
+  const g = new T.PlaneGeometry(1, 1, 8, 8), p = g.attributes.position, colors = [];
+  const a = new T.Color(base), b = new T.Color(tip);
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) * 2, v = p.getY(i) + .5;
+    const w = point ? Math.sin(Math.PI * (v * .9 + .05)) : Math.sqrt(Math.max(0, Math.sin(Math.PI * (v * .72 + .08))));
+    const edge = 1 + (ruffle && v > .9 ? (i % 2 ? .08 : -.05) : 0);
+    p.setXYZ(i, u * wid * w, v * len * edge, -cup * u * u * w + curl * v * v * v + ruffle * Math.sin(u * 11) * v * v);
+    const c = a.clone().lerp(b, Math.pow(v, 1.4) + u * u * .15); c.multiplyScalar(.9 + .1 * Math.cos(u * 22) * (1 - v * .4) + (Math.abs(u) < .1 ? .1 : 0)); colors.push(c.r, c.g, c.b);
+  }
+  g.setAttribute("color", new T.Float32BufferAttribute(colors, 3)); g.computeVertexNormals(); return g;
+}
+
+/* rings: [petal count, open angle, scale] from inner to outer */
+const TYPES = {
+  red: {geo: petalGeo({len: .6, wid: .25, cup: .17, curl: -.05, base: "#7a0620", tip: "#f0355c"}), rings: [[3, .17, .92], [3, .34, 1]], glow: 0xff2850},
+  pink: {geo: petalGeo({len: .6, wid: .25, cup: .17, curl: -.05, base: "#c23a68", tip: "#ffb8cd"}), rings: [[3, .17, .92], [3, .34, 1]], glow: 0xff70a0},
+  white: {geo: petalGeo({len: .6, wid: .25, cup: .17, curl: -.05, base: "#d9c9a0", tip: "#fff7f8"}), rings: [[3, .17, .92], [3, .34, 1]], glow: 0xffd8e0},
+  rose: {geo: petalGeo({len: .5, wid: .25, cup: .15, curl: .07, base: "#56000f", tip: "#e01f45"}), rings: [[3, .1, .6], [4, .3, .75], [5, .65, .9], [6, 1.05, 1], [7, 1.35, 1.05]], glow: 0xff2850},
+  carnation: {geo: petalGeo({len: .46, wid: .17, ruffle: .045, base: "#b92d63", tip: "#ffb3cc"}), rings: [[7, .2, .65], [10, .6, .85], [13, 1, 1], [14, 1.35, 1]], glow: 0xff70a0},
+  lily: {geo: petalGeo({len: .85, wid: .17, cup: .09, curl: .25, point: 1, base: "#e9d9a8", tip: "#fffafb"}), rings: [[3, .75, 1], [3, .95, .95]], stamens: true, glow: 0xffd8e0},
+  mum: {geo: petalGeo({len: .56, wid: .06, cup: .04, curl: -.12, point: 1, base: "#a82868", tip: "#ff9ccb"}), rings: [[10, .25, .55], [14, .65, .75], [18, 1.05, .9], [20, 1.4, 1]], glow: 0xff60b0},
+  daisy: {geo: petalGeo({len: .2, wid: .09, cup: .03, point: 1, base: "#ffd9e2", tip: "#ffffff"}), rings: [[7, 1.3, 1]], center: true, glow: 0xffffff}
+};
+const leafGeo = petalGeo({len: .55, wid: .14, cup: -.05, curl: .12, point: 1, base: "#1f4a2a", tip: "#6fa563"});
+const ball = new T.SphereGeometry(1, 10, 8);
+
+/* ---------- Garden ---------- */
+const flowers = [], tweens = [];
+const anim = (target, vars) => tweens.push(gsap.to(target, vars));
+const appear = (obj, delay, size = 1, duration = 1) => { obj.scale.setScalar(.001); anim(obj.scale, {x: size, y: size, z: size, delay, duration, ease: "back.out(1.6)"}); };
+
+function plant(type, x, z, height, size, delay) {
+  const t = TYPES[type], root = new T.Group(); scene.add(root);
+  const curve = new T.QuadraticBezierCurve3(new T.Vector3(x * -.12, .1, z * -.12), new T.Vector3(x * .15, 1.3, z * .15), new T.Vector3(x, height, z));
+  const stemGeo = new T.TubeGeometry(curve, 24, .025, 6); stemGeo.setDrawRange(0, 0);
+  root.add(new T.Mesh(stemGeo, green));
+  const grow = {p: 0};
+  anim(grow, {p: 24, delay: delay + .5, duration: 2, onUpdate: () => stemGeo.setDrawRange(0, Math.floor(grow.p) * 36)});
+
+  const seed = new T.Mesh(ball, gold); seed.position.y = .1; root.add(seed);
+  appear(seed, delay, .07, .5);
+
+  [.45, .65].forEach((at, i) => {
+    const leaf = new T.Mesh(leafGeo, petalMat); leaf.position.copy(curve.getPoint(at));
+    leaf.rotation.set(0, i * 2.4 + x, i % 2 ? 1 : -1, "YZX"); root.add(leaf);
+    appear(leaf, delay + .9 + at * 1.6);
+  });
+
+  const head = new T.Group(); head.position.copy(curve.getPoint(1)); head.rotation.set(z * .3 + .2, 0, -x * .28); root.add(head);
+  appear(head, delay + 2.2, size, 1.2);
+  const petals = [];
+  t.rings.forEach(([count, open, scale], r) => {
+    for (let i = 0; i < count; i++) {
+      const pivot = new T.Group(); pivot.rotation.y = i / count * Math.PI * 2 + r * .7;
+      const petal = new T.Mesh(t.geo, petalMat); petal.scale.setScalar(scale); petal.rotation.x = .04;
+      pivot.add(petal); head.add(pivot); petals.push(petal);
+      anim(petal.rotation, {x: open + rnd(-.08, .08), delay: delay + 3.2 + (t.rings.length - r) * .3, duration: 3.5, ease: "sine.inOut"});
+    }
+  });
+  if (t.center) { const c = new T.Mesh(ball, gold); c.scale.setScalar(.07); head.add(c); }
+  if (t.stamens) for (let i = 0; i < 6; i++) {
+    const tipBall = new T.Mesh(ball, gold); tipBall.scale.set(.025, .05, .025);
+    tipBall.position.set(Math.cos(i) * .14, .45, Math.sin(i) * .14); head.add(tipBall);
+  }
+  const halo = new T.Sprite(glowMat(t.glow, .2)); halo.scale.setScalar(type === "daisy" ? .7 : 1.7); halo.position.y = .2; head.add(halo);
+  head.traverse(o => o.userData.flower = flowers.length);
+  flowers.push({root, head, petals, halo, stemGeo, size, phase: rnd(0, 6)});
+}
+
+/* [type, x, z, height, size] */
+const PLAN = [["rose",0,.1,3.1,1.1], ["carnation",-.62,.38,2.75,1], ["lily",.66,.3,2.8,.9], ["pink",.05,.78,2.35,.95], ["mum",-.3,-.45,3.25,.95], ["red",.52,-.4,3.2,.95],
+  ["mum",-1.08,0,2.45,.9], ["rose",1.12,-.05,2.5,.9], ["carnation",.6,.78,2.15,.85], ["white",-.62,.78,2.2,.9], ["lily",-.95,-.45,2.95,.75], ["pink",1,-.5,2.9,.95],
+  ["daisy",-.2,.95,1.95,1], ["daisy",.95,.5,2.05,1], ["daisy",-1.2,.4,2.05,1], ["daisy",.15,-.7,3.6,1]];
+
+/* kraft paper wrap and ribbon, lower at the front */
+const wrap = new T.Group(); scene.add(wrap);
+const paper = new T.CylinderGeometry(1, .22, 1, 40, 6, true), pos = paper.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const px = pos.getX(i), pz = pos.getZ(i), up = pos.getY(i) + .5, a = Math.atan2(px, pz);
+  const top = 1.95 - (Math.cos(a) + 1) * .35 + .3 * Math.pow(Math.abs(Math.sin(a * 2.5)), 3);
+  const flare = 1.05 + .04 * Math.sin(a * 11);
+  pos.setXYZ(i, px * flare * (up * .8 + .2) / Math.max(.2, .22 + up * .78), .25 + up * (top - .25), pz * flare * .85 * (up * .8 + .2) / Math.max(.2, .22 + up * .78));
+}
+paper.computeVertexNormals();
+wrap.add(new T.Mesh(paper, new T.MeshStandardMaterial({color: 0xc9a074, roughness: .95, side: T.DoubleSide, flatShading: true})));
+const satin = new T.MeshStandardMaterial({color: 0xf29bab, roughness: .35, metalness: .15});
+[-1, 1].forEach(d => {
+  const loop = new T.Mesh(new T.TorusGeometry(.2, .045, 8, 24), satin); loop.position.set(d * .2, .55, .42); loop.scale.y = .55; loop.rotation.z = d * .35; wrap.add(loop);
+  const tail = new T.Mesh(new T.BoxGeometry(.09, .55, .02), satin); tail.position.set(d * .16, .25, .43); tail.rotation.z = d * .4; wrap.add(tail);
+});
+wrap.visible = false;
+let extra = 0, finale;
+
+function growMore() {
+  const names = Object.keys(TYPES);
+  for (let i = 0; i < 3; i++, extra++) {
+    const a = extra * 2.4, r = 1.8 + (extra % 4) * .35;
+    plant(["rose","carnation","lily","mum","red","pink","white"][extra % 7], Math.cos(a) * r * .55, Math.sin(a) * r * .35, rnd(2.6, 3.4), rnd(.75, .95), i * .4);
+  }
+  $("more").disabled = extra >= 12;
+}
+
+/* ---------- Camera and touch ---------- */
+const view = {angle: 0, tilt: .28, dist: 4, look: .7};
+const touches = new Map(); let moved = 0, pinch = 0;
+const el = renderer.domElement, ray = new T.Raycaster(), mouse = new T.Vector2();
+const zoom = f => view.dist = Math.max(3.5, Math.min(14, view.dist * f));
+el.onpointerdown = e => { el.setPointerCapture(e.pointerId); touches.set(e.pointerId, e); if (touches.size === 1) moved = 0; pinch = 0; };
+el.onpointermove = e => {
+  const last = touches.get(e.pointerId); if (!last) return;
+  const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY;
+  moved += Math.abs(dx) + Math.abs(dy); touches.set(e.pointerId, e);
+  if (touches.size === 1) { view.angle -= dx * .006; view.tilt = Math.max(.05, Math.min(1.1, view.tilt + dy * .004)); }
+  else { const [a, b] = [...touches.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch && d) zoom(pinch / d); pinch = d; moved = 99; }
+};
+el.onpointerup = el.onpointercancel = e => {
+  touches.delete(e.pointerId); pinch = 0;
+  if (e.type !== "pointerup" || moved > 8 || touches.size) return;
+  const box = el.getBoundingClientRect();
+  mouse.set((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2); ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(flowers.map(f => f.head), true).find(h => !h.object.isSprite);
+  if (hit) react(flowers[hit.object.userData.flower]);
+};
+el.onwheel = e => { e.preventDefault(); zoom(1 + e.deltaY * .001); };
+
+function react(f) {
+  showNote(); hearts(f.head.getWorldPosition(new T.Vector3()));
+  if (gsap.isTweening(f.halo.material)) return;
+  anim(f.head.rotation, {y: f.head.rotation.y + Math.PI * 2, duration: 1.6, ease: "power2.inOut"});
+  anim(f.halo.material, {opacity: .9, duration: .5, yoyo: true, repeat: 1});
+  f.petals.forEach(p => anim(p.rotation, {x: p.rotation.x + .22, duration: .5, yoyo: true, repeat: 1}));
+}
+
+/* ---------- Love notes and hearts ---------- */
+const NOTES = ["You make ordinary days feel soft.", "Your smile is my favorite thing.", "I would pick you every time.", "You feel like home to me.", "Gihigugma tika.", "Mahal kita, palagi."];
+let noteIndex = 0;
+const heartCanvas = document.createElement("canvas"); heartCanvas.width = heartCanvas.height = 64;
+const hc = heartCanvas.getContext("2d"); hc.font = "48px serif"; hc.textAlign = "center"; hc.textBaseline = "middle"; hc.fillText("💗", 32, 34);
+const heartMap = new T.CanvasTexture(heartCanvas);
+function hearts(origin) {
+  for (let i = 0; i < 14; i++) {
+    const h = new T.Sprite(new T.SpriteMaterial({map: heartMap, transparent: true, depthWrite: false}));
+    h.position.copy(origin); h.scale.setScalar(rnd(.12, .26)); scene.add(h);
+    gsap.to(h.position, {x: origin.x + rnd(-.9, .9), y: origin.y + rnd(.4, 1.6), z: origin.z + rnd(-.9, .9), duration: 1.8, ease: "power2.out"});
+    gsap.to(h.material, {opacity: 0, delay: .8, duration: 1, onComplete: () => { scene.remove(h); h.material.dispose(); }});
+  }
+}
+function showNote() {
+  const note = $("note"); note.textContent = NOTES[noteIndex++ % NOTES.length];
+  gsap.killTweensOf(note); gsap.fromTo(note, {opacity: 0, y: 10}, {opacity: 1, y: 0, duration: .6});
+  gsap.to(note, {opacity: 0, delay: 3, duration: .8});
+}
+
+/* ---------- Butterflies ---------- */
+const wingGeo = petalGeo({len: .2, wid: .11, base: "#ff5c8f", tip: "#ffe3ee"});
+const butterflies = Array.from({length: 5}, (_, i) => {
+  const body = new T.Group(), wings = [-1, 1].map(d => {
+    const pivot = new T.Group(), wing = new T.Mesh(wingGeo, petalMat);
+    wing.rotation.set(Math.PI / 2, 0, -d * Math.PI / 2); pivot.add(wing); body.add(pivot); return pivot;
+  });
+  body.visible = false; scene.add(body); return {body, wings, phase: i * 1.3};
+});
+
+/* ---------- Music ---------- */
+let audio, master, beat = 0;
+function playNote(freq, when, length, volume) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = "sine"; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(volume, when + .08); g.gain.exponentialRampToValueAtTime(.001, when + length);
+  o.connect(g).connect(master); o.start(when); o.stop(when + length);
+}
+function startMusic() {
+  if (audio) return;
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  master = audio.createGain(); master.connect(audio.destination);
+  const chords = [[261.6, 329.6, 392, 493.9], [220, 261.6, 329.6, 392], [174.6, 220, 261.6, 329.6], [196, 246.9, 293.7, 392]];
+  const tick = () => {
+    const chord = chords[Math.floor(beat / 8) % 4], now = audio.currentTime;
+    if (beat % 8 === 0) playNote(chord[0] / 2, now, 4.5, .08);
+    playNote(chord[[0, 1, 2, 3, 2, 1, 3, 2][beat % 8]] * 2, now, 2, .06);
+    beat++;
+  };
+  tick(); setInterval(tick, 550);
+}
+
+/* ---------- Buttons ---------- */
+$("begin").onclick = () => {
+  startMusic(); audio.resume();
+  $("start").classList.add("off"); $("bar").classList.remove("off");
+  PLAN.forEach(([type, x, z, h, s], i) => plant(type, x, z, h, s, i ? 3 + i * .55 : 0));
+  Object.assign(view, {angle: 0, tilt: .2, dist: 4.5, look: 1.4});
+  wrap.visible = true; appear(wrap, 8, 1, 2);
+  anim(view, {dist: 9.5, look: 1.8, tilt: .32, delay: 4, duration: 8, ease: "power1.inOut"});
+  finale = gsap.delayedCall(20, () => $("end").classList.remove("off"));
+};
+$("more").onclick = growMore;
+$("close").onclick = () => $("end").classList.add("off");
+$("reset").onclick = () => {
+  tweens.splice(0).forEach(t => t.kill()); finale.kill();
+  flowers.splice(0).forEach(f => { scene.remove(f.root); f.stemGeo.dispose(); f.halo.material.dispose(); });
+  wrap.visible = false; extra = 0; $("more").disabled = false;
+  $("end").classList.add("off"); $("bar").classList.add("off"); $("start").classList.remove("off");
+};
+
+/* ---------- Falling petals and render loop ---------- */
+const falling = Array.from({length: 40}, () => {
+  const p = new T.Mesh(TYPES.pink.geo, petalMat); p.scale.setScalar(rnd(.15, .3)); p.position.set(rnd(-4, 4), rnd(0, 6), rnd(-3, 3)); scene.add(p); return p;
+});
+function resize() { renderer.setSize(innerWidth, document.body.clientHeight); camera.aspect = innerWidth / document.body.clientHeight; camera.updateProjectionMatrix(); }
+addEventListener("resize", resize); resize();
+let prev = 0;
+renderer.setAnimationLoop(ms => {
+  const t = ms / 1000, dt = Math.min(.05, t - prev); prev = t;
+  falling.forEach((p, i) => { p.position.y -= dt * (.25 + i % 5 * .06); if (p.position.y < 0) p.position.y = 6; p.position.x += Math.sin(t + i) * dt * .2; p.rotation.set(t + i, t * .6 + i, i); });
+  dust.rotation.y = t * .03; dust.position.y = Math.sin(t * .4) * .2;
+  butterflies.forEach(({body, wings, phase}, i) => {
+    body.visible = flowers.length > 0;
+    const a = t * (.3 + i * .05) + phase, r = 1.5 + i * .25;
+    body.position.set(Math.cos(a) * r, 2.6 + Math.sin(a * 2.3) * .6, Math.sin(a) * r);
+    body.rotation.y = -a;
+    wings.forEach((w, k) => w.rotation.z = (k ? 1 : -1) * Math.sin(t * 14 + phase) * .9);
+  });
+  flowers.forEach(f => { f.root.rotation.z = Math.sin(t * .9 + f.phase) * .02; f.root.rotation.x = Math.cos(t * .7 + f.phase) * .012; });
+  const d = view.dist * Math.max(1, .8 / camera.aspect), a = view.angle + Math.sin(t * .2) * .08;
+  camera.position.set(Math.sin(a) * Math.cos(view.tilt) * d, view.look + Math.sin(view.tilt) * d, Math.cos(a) * Math.cos(view.tilt) * d);
+  camera.lookAt(0, view.look, 0);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
